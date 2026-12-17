@@ -6,9 +6,13 @@ An OpenRSI physics-commons benchmark for optimizing a 1D non-Hermitian Hatano-Ne
 
 Given an $N$-site non-Hermitian chain $H_0$ ($N \in \{12, 20, 32, 48\}$), maximize the worst-case boundary-perturbation sensitivity across **9 scenarios** ($\omega_{\text{shift}} \in \{-0.05, 0.0, +0.05\}$ and coupling disorder $\varepsilon \in \{0.0, +0.02, -0.02\}$):
 $$S_{\text{robust}}(N) = \min_{(\omega_{\text{shift}}, \varepsilon)} \frac{\|(-H(\omega_{\text{shift}}, \varepsilon) - \delta V)^{-1} - (-H(\omega_{\text{shift}}, \varepsilon))^{-1}\|_F}{\delta}, \quad V = |0\rangle\langle N-1| + |N-1\rangle\langle 0|, \quad \delta = 10^{-6},$$
-subject to stability ($\max \operatorname{Im}(\operatorname{eig}(H)) \le -0.1$), resolvent norm ($\|G_0\|_2 \le 5.0$), and gain-budget ($\text{avg\_gain} \le 0.25$) constraints across all 9 scenarios.
+subject to bulk connectivity ($0.1 \le J_L[k], J_R[k] \le 2.0$), strict nonreciprocity ($J_R[k] \ge 2.0\, J_L[k]$), stability ($\max \operatorname{Im}(\operatorname{eig}(H)) \le -0.1$), resolvent norm ($\|G_0\|_2 \le 5.0$), and gain-budget ($\text{avg\_gain} \le 0.25$) constraints across all 9 scenarios.
 
-Requiring broadband + disorder robustness prevents single-pole saturation of the $25\sqrt{2} \approx 35.3553$ norm ceiling and penalizes fragile exceptional-point tuning. See [SPEC.md](SPEC.md) and [problem.yaml](problem.yaml) for full details.
+Requiring bulk connectivity, strict nonreciprocity, and broadband + disorder robustness prevents disconnected-dimer collapse, prevents single-pole saturation of the $25\sqrt{2} \approx 35.3553$ norm ceiling, and makes chain length $N$ and Hatano-Nelson skin amplification essential. See [SPEC.md](SPEC.md) and [problem.yaml](problem.yaml) for full details.
+
+## Open Question
+
+Can a feasible constrained design verified by `check.py` achieve $\min_{N \in \{12,20,32,48\}} S_{\text{robust}}(N) > 33.28297$, or can an explicit upper bound strictly below $25\sqrt{2} \approx 35.3553$ be proved on the constrained supremum?
 
 ## Repository Structure
 

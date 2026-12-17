@@ -29,9 +29,12 @@ In the single-frequency v1 formulation ($\omega_{\text{shift}} = 0, \varepsilon 
 
 For each $N \in \{12, 20, 32, 48\}$:
 - **Bounds**:
-  - $0 \le J_R[k], J_L[k] \le 2.0$
+  - $0.1 \le J_R[k], J_L[k] \le 2.0$ (prevents disconnected bulk bonds / decoupled dimers)
   - $|\omega_k| \le 5.0$
   - $-1.0 \le \gamma_k \le 4.0$
+- **Nonreciprocity (every bond $k = 0, \dots, N-2$)**:
+  $$J_R[k] \ge 2.0 \, J_L[k]$$
+  (enforces strict Hatano-Nelson nonreciprocity and nonzero point-gap winding across the chain)
 - **Gain budget**:
   $$\text{avg\_gain} = \frac{1}{N} \sum_{k=0}^{N-1} \max(0, -\gamma_k) \le 0.25$$
 - **Dynamical stability (all 9 scenarios)**:
@@ -44,7 +47,11 @@ For each $N \in \{12, 20, 32, 48\}$:
 `check.py` enforces all bounds and constraints across all 9 scenarios and evaluates $S_{\text{robust}}(N)$ using `mpmath` at `dps = 50` decimal digits of precision.
 
 Submissions are scored by $\min_{N \in \{12,20,32,48\}} S_{\text{robust}}(N)$:
-- **L0**: $\min S_{\text{robust}} \ge 17.5$
-- **L1**: $\min S_{\text{robust}} \ge 26.0$
-- **L2**: $\min S_{\text{robust}} \ge 31.0$
-- **L3**: $\min S_{\text{robust}} \ge 33.4$ (strictly above the decoupled single-pole limit $33.2756$ and split-detuning decoupled limit $33.3333$; approaches the broadband 9-scenario optimum $33.6631$)
+- **L0**: $\min S_{\text{robust}} \ge 13.5$
+- **L1**: $\min S_{\text{robust}} \ge 29.0$
+- **L2**: $\min S_{\text{robust}} \ge 31.3$
+- **L3**: $\min S_{\text{robust}} \ge 33.2$
+
+## 5. Open Question
+
+Can a feasible constrained design verified by `check.py` (satisfying $0.1 \le J_L[k], J_R[k] \le 2.0$, $J_R[k] \ge 2.0 \, J_L[k]$, and all stability, gain-budget, and resolvent-norm constraints across all 9 scenarios) achieve $\min_{N \in \{12,20,32,48\}} S_{\text{robust}}(N) > 33.28297$, or can an explicit upper bound strictly below $25\sqrt{2} \approx 35.3553$ be proved on the constrained supremum?

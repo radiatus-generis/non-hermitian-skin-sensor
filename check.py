@@ -25,8 +25,9 @@ MP_DPS = 50
 OMEGA_SHIFTS = [-0.05, 0.0, 0.05]
 EPS_DISORDER = [0.0, 0.02, -0.02]
 
-# Bounds
-J_MIN, J_MAX = 0.0, 2.0
+# Bounds & structural constraints
+J_MIN, J_MAX = 0.1, 2.0
+R_NONRECIP_MIN = 2.0
 OMEGA_MAX = 5.0
 GAMMA_MIN, GAMMA_MAX = -1.0, 4.0
 
@@ -39,10 +40,10 @@ TOL = 1e-9
 # Tier thresholds on min_S = min_{N in REQUIRED_NS} S_robust(N)
 # Calibrated between uniform baseline (L0) and site-dependent challenger (L1..L3).
 TIER_THRESHOLDS: List[Tuple[str, float]] = [
-    ("L3", 33.4),
-    ("L2", 31.0),
-    ("L1", 26.0),
-    ("L0", 17.5),
+    ("L3", 33.2),
+    ("L2", 31.3),
+    ("L1", 29.0),
+    ("L0", 13.5),
 ]
 
 
@@ -122,11 +123,17 @@ def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
     j_r = np.asarray(case["J_R"], dtype=np.float64)
     j_l = np.asarray(case["J_L"], dtype=np.float64)
 
-    # Check bounds
+    # Check bounds and nonreciprocity on every bond
     if np.any(j_r < J_MIN - TOL) or np.any(j_r > J_MAX + TOL):
         errors.append(f"N={n}: J_R out of bounds [{J_MIN}, {J_MAX}]")
     if np.any(j_l < J_MIN - TOL) or np.any(j_l > J_MAX + TOL):
         errors.append(f"N={n}: J_L out of bounds [{J_MIN}, {J_MAX}]")
+    if np.any(j_r < R_NONRECIP_MIN * j_l - TOL):
+        ratios = np.where(j_l > 0.0, j_r / np.where(j_l > 0.0, j_l, 1.0), np.inf)
+        min_ratio = float(np.min(ratios))
+        errors.append(
+            f"N={n}: nonreciprocity violated (min J_R/J_L={min_ratio:.6f} < {R_NONRECIP_MIN})"
+        )
     if np.any(np.abs(omega) > OMEGA_MAX + TOL):
         errors.append(f"N={n}: |omega| exceeds {OMEGA_MAX}")
     if np.any(gamma < GAMMA_MIN - TOL) or np.any(gamma > GAMMA_MAX + TOL):

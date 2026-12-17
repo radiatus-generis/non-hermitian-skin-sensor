@@ -19,6 +19,8 @@ REQUIRED_NS = [12, 20, 32, 48]
 DELTA = 1e-6
 OMEGA_SHIFTS = [-0.05, 0.0, 0.05]
 EPS_DISORDER = [0.0, 0.02, -0.02]
+J_MIN = 0.1
+R_NONRECIP_MIN = 2.0
 
 
 def build_uniform_h_scenario(
@@ -67,8 +69,13 @@ def evaluate_uniform_robust(n: int, x: np.ndarray) -> Tuple[float, float, float,
 
 def solve_for_n(n: int, seed: int = 42) -> Dict[str, object]:
     rng = np.random.default_rng(seed + n)
-    # Uniform connected Hatano-Nelson baseline: enforce non-zero hopping
-    bounds = [(-5.0, 5.0), (0.1, 4.0), (0.25, 2.0), (0.05, 2.0)]
+    # Uniform connected nonreciprocal Hatano-Nelson baseline
+    bounds = [
+        (-5.0, 5.0),
+        (0.1, 4.0),
+        (J_MIN * R_NONRECIP_MIN, 2.0),
+        (J_MIN, 2.0 / R_NONRECIP_MIN),
+    ]
 
     def objective(x: np.ndarray) -> float:
         s_val, max_im, g0_norm2, avg_gain = evaluate_uniform_robust(n, x)
@@ -81,27 +88,31 @@ def solve_for_n(n: int, seed: int = 42) -> Dict[str, object]:
             penalty += 1e4 * (g0_norm2 - 5.0) ** 2 + 100.0
         if avg_gain > 0.25:
             penalty += 1e4 * (avg_gain - 0.25) ** 2 + 100.0
+        if x[2] < R_NONRECIP_MIN * x[3]:
+            penalty += 1e4 * (R_NONRECIP_MIN * x[3] - x[2]) ** 2 + 100.0
         return -s_val + penalty
 
     best_s = -1.0
     best_x = None
 
     init_guesses = [
-        np.array([0.0, 0.5, 0.25, 0.05]),
-        np.array([0.0, 0.5, 0.25, 0.25]),
+        np.array([0.0, 0.5, 0.2, 0.1]),
+        np.array([0.0, 0.6, 0.3, 0.1]),
         np.array([0.0, 0.8, 0.5, 0.1]),
-        np.array([0.0, 1.2, 0.8, 0.1]),
-        np.array([0.0, 2.3, 2.0, 0.05]),
-        np.array([0.0, 0.6, 0.25, 0.15]),
+        np.array([0.0, 1.2, 0.8, 0.15]),
+        np.array([0.0, 2.3, 2.0, 0.2]),
+        np.array([0.0, 0.6, 0.4, 0.2]),
     ]
     for _ in range(10):
+        j_l0 = rng.uniform(J_MIN, 0.6)
+        j_r0 = rng.uniform(R_NONRECIP_MIN * j_l0, 2.0)
         init_guesses.append(
             np.array(
                 [
                     rng.uniform(-1.0, 1.0),
                     rng.uniform(0.2, 2.0),
-                    rng.uniform(0.25, 1.5),
-                    rng.uniform(0.05, 0.5),
+                    j_r0,
+                    j_l0,
                 ]
             )
         )
@@ -109,6 +120,7 @@ def solve_for_n(n: int, seed: int = 42) -> Dict[str, object]:
     cons = [
         {"type": "ineq", "fun": lambda x: -0.1 - 1e-5 - evaluate_uniform_robust(n, x)[1]},
         {"type": "ineq", "fun": lambda x: 5.0 - 1e-5 - evaluate_uniform_robust(n, x)[2]},
+        {"type": "ineq", "fun": lambda x: x[2] - R_NONRECIP_MIN * x[3] - 1e-6},
     ]
 
     for x0 in init_guesses:
@@ -122,13 +134,18 @@ def solve_for_n(n: int, seed: int = 42) -> Dict[str, object]:
         )
         x_cand = np.clip(res.x, [b[0] for b in bounds], [b[1] for b in bounds])
         s_val, max_im, g0_norm2, avg_gain = evaluate_uniform_robust(n, x_cand)
-        if max_im <= -0.1 - 1e-7 and g0_norm2 <= 5.0 - 1e-7 and avg_gain <= 0.25 - 1e-7:
+        if (
+            max_im <= -0.1 - 1e-7
+            and g0_norm2 <= 5.0 - 1e-7
+            and avg_gain <= 0.25 - 1e-7
+            and x_cand[2] >= R_NONRECIP_MIN * x_cand[3] - 1e-7
+        ):
             if s_val > best_s:
                 best_s = s_val
                 best_x = x_cand.copy()
 
     if best_x is None:
-        best_x = np.array([0.0, 0.8, 0.25, 0.05])
+        best_x = np.array([0.0, 0.8, 0.2, 0.1])
         best_s, _, _, _ = evaluate_uniform_robust(n, best_x)
 
     omega, gamma, j_r, j_l = [float(v) for v in best_x]

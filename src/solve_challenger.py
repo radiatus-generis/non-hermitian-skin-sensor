@@ -31,6 +31,7 @@ DELTA = 1e-6
 OMEGA_SHIFTS = [-0.05, 0.0, 0.05]
 EPS_DISORDER = [0.0, 0.02, -0.02]
 P_MAT = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
+R_NONRECIP_MIN = 2.0
 
 
 def unpack_params(n: int, x: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -190,6 +191,18 @@ def objective_and_grad_robust(
         g_grad[gamma < 0.0] = -1.0 / n
         grad[n : 2 * n] += 2.0 * w_gain * diff_g * g_grad
 
+    # Nonreciprocity constraint J_R[k] >= R_NONRECIP_MIN * J_L[k] + margin
+    viol_nr = R_NONRECIP_MIN * j_l - j_r + margin
+    nr_mask = viol_nr > 0.0
+    if np.any(nr_mask):
+        loss += w_eig * float(np.sum(viol_nr[nr_mask] ** 2))
+        g_jr_nr = np.zeros(n - 1, dtype=np.float64)
+        g_jl_nr = np.zeros(n - 1, dtype=np.float64)
+        g_jr_nr[nr_mask] = -2.0 * w_eig * viol_nr[nr_mask]
+        g_jl_nr[nr_mask] = 2.0 * w_eig * R_NONRECIP_MIN * viol_nr[nr_mask]
+        grad[2 * n : 3 * n - 1] += g_jr_nr
+        grad[3 * n - 1 : 4 * n - 2] += g_jl_nr
+
     if not np.isfinite(loss) or not np.all(np.isfinite(grad)):
         return 1e8, np.zeros_like(x)
     return float(loss), grad
@@ -221,8 +234,12 @@ def evaluate_exact_robust_float64(n: int, x: np.ndarray) -> Tuple[float, float, 
 
 
 def project_feasible(n: int, x: np.ndarray, lb: np.ndarray, ub: np.ndarray) -> np.ndarray:
-    """Guarantee strict feasibility across all 9 scenarios via minimal uniform damping shift."""
+    """Guarantee strict feasibility across all 9 scenarios via nonreciprocity + damping projection."""
     x = np.clip(x, lb, ub)
+    omega, gamma, j_r, j_l = unpack_params(n, x)
+    j_r = np.clip(np.maximum(j_r, R_NONRECIP_MIN * j_l), lb[2 * n : 3 * n - 1], ub[2 * n : 3 * n - 1])
+    x = pack_params(omega, gamma, j_r, j_l)
+
     _, max_im, g0_norm2, avg_gain = evaluate_exact_robust_float64(n, x)
     if max_im <= -0.1 - 1e-6 and g0_norm2 <= 5.0 - 1e-6 and avg_gain <= 0.25 - 1e-6:
         return x
@@ -245,52 +262,49 @@ def build_initial_starts(
     n: int, j_min: float, n_starts: int, rng: np.random.Generator
 ) -> List[np.ndarray]:
     starts: List[np.ndarray] = []
+    jr_floor = R_NONRECIP_MIN * j_min
 
-    # 0: Coupled 2-site broadband boundary dimer (mirror symmetric)
+    # 0: Nonreciprocal Hatano-Nelson skin chain with boundary-tuned loss
     om0 = np.zeros(n)
-    ga0 = np.full(n, 0.6)
-    ga0[0] = 0.188
-    ga0[1] = 0.229
-    ga0[-2] = 0.229
-    ga0[-1] = 0.188
-    jr0 = np.full(n - 1, j_min)
+    ga0 = np.full(n, 0.5)
+    ga0[0] = 0.20
+    ga0[1] = 0.25
+    ga0[-2] = 0.25
+    ga0[-1] = 0.20
+    jr0 = np.full(n - 1, jr_floor)
     jl0 = np.full(n - 1, j_min)
-    jr0[0] = max(j_min, 0.072)
-    jl0[0] = max(j_min, 0.072)
-    jr0[-1] = max(j_min, 0.072)
-    jl0[-1] = max(j_min, 0.072)
     starts.append(pack_params(om0, ga0, jr0, jl0))
 
-    # 1: Gain-assisted boundary dimer (explicitly allows gamma_k < 0)
+    # 1: Gain-assisted nonreciprocal skin chain (explicitly allows gamma_k < 0)
     om1 = np.zeros(n)
-    ga1 = np.full(n, 0.8)
-    ga1[0] = -0.10 if j_min >= 0.4 else 0.25
-    ga1[1] = 3.2 if j_min >= 0.4 else -0.05
-    ga1[-2] = ga1[1]
-    ga1[-1] = ga1[0]
-    jr1 = np.full(n - 1, max(j_min, 0.12))
-    jl1 = np.full(n - 1, max(j_min, 0.12))
+    ga1 = np.full(n, 0.6)
+    ga1[0] = 0.20
+    ga1[1] = -0.10
+    ga1[-2] = -0.10
+    ga1[-1] = 0.20
+    jr1 = np.full(n - 1, min(2.0, max(jr_floor, 0.25)))
+    jl1 = np.full(n - 1, j_min)
     starts.append(pack_params(om1, ga1, jr1, jl1))
 
-    # 2: Anti-symmetric detuned broadband boundary dimer
+    # 2: Anti-symmetric detuned nonreciprocal chain
     om2 = np.zeros(n)
-    om2[:2] = -0.015
-    om2[-2:] = 0.015
+    om2[:2] = -0.02
+    om2[-2:] = 0.02
     ga2 = ga0.copy()
     starts.append(pack_params(om2, ga2, jr0, jl0))
 
-    # 3: Gain-assisted Hatano-Nelson asymmetric skin chain
+    # 3: Asymmetric strong-rightward skin chain
     om3 = np.zeros(n)
-    ga3 = np.full(n, 0.5)
+    ga3 = np.full(n, 0.55)
     ga3[0] = 0.19
     ga3[-1] = 0.19
-    ga3[1] = -0.10
-    ga3[-2] = -0.10
-    jr3 = np.full(n - 1, max(j_min, 0.25))
+    ga3[1] = -0.08
+    ga3[-2] = -0.08
+    jr3 = np.full(n - 1, min(2.0, max(jr_floor, 0.35)))
     jl3 = np.full(n - 1, j_min)
     starts.append(pack_params(om3, ga3, jr3, jl3))
 
-    # 4: Coupled 3-site ladder with nonzero gain on interior neighbor
+    # 4: Graded bulk-to-boundary nonreciprocal chain
     om4 = np.zeros(n)
     ga4 = np.full(n, 0.6)
     ga4[0] = 0.185
@@ -299,26 +313,21 @@ def build_initial_starts(
     ga4[-3] = -0.05
     ga4[-2] = 0.24
     ga4[-1] = 0.185
-    jr4 = np.full(n - 1, j_min)
     jl4 = np.full(n - 1, j_min)
-    jr4[0] = max(j_min, 0.075)
-    jl4[0] = max(j_min, 0.075)
-    jr4[1] = max(j_min, 0.10)
-    jl4[1] = max(j_min, 0.10)
-    jr4[-2] = max(j_min, 0.10)
-    jl4[-2] = max(j_min, 0.10)
-    jr4[-1] = max(j_min, 0.075)
-    jl4[-1] = max(j_min, 0.075)
+    jr4 = np.full(n - 1, jr_floor)
+    jr4[0] = min(2.0, max(jr_floor, 0.25))
+    jr4[-1] = min(2.0, max(jr_floor, 0.25))
     starts.append(pack_params(om4, ga4, jr4, jl4))
 
-    # Additional randomized starts (including negative gamma gain sites)
+    # Additional randomized nonreciprocal starts
+    jl_hi = min(2.0 / R_NONRECIP_MIN, j_min + 0.35)
     while len(starts) < n_starts:
         om_r = rng.uniform(-0.15, 0.15, size=n)
-        ga_r = rng.uniform(-0.25, 1.2, size=n)
-        ga_r[0] = rng.uniform(-0.15, 0.30)
-        ga_r[-1] = rng.uniform(-0.15, 0.30)
-        jr_r = rng.uniform(j_min, min(2.0, j_min + 0.45), size=n - 1)
-        jl_r = rng.uniform(j_min, min(2.0, j_min + 0.45), size=n - 1)
+        ga_r = rng.uniform(-0.20, 1.0, size=n)
+        ga_r[0] = rng.uniform(-0.10, 0.30)
+        ga_r[-1] = rng.uniform(-0.10, 0.30)
+        jl_r = rng.uniform(j_min, jl_hi, size=n - 1)
+        jr_r = np.clip(jl_r * rng.uniform(R_NONRECIP_MIN, R_NONRECIP_MIN + 1.0, size=n - 1), jr_floor, 2.0)
         starts.append(pack_params(om_r, ga_r, jr_r, jl_r))
 
     return starts[:n_starts]
@@ -335,8 +344,8 @@ def optimize_tier_for_n(
     bounds = (
         [(-5.0, 5.0)] * n
         + [(-1.0, 4.0)] * n
-        + [(j_min, 2.0)] * (n - 1)
-        + [(j_min, 2.0)] * (n - 1)
+        + [(j_min * R_NONRECIP_MIN, 2.0)] * (n - 1)
+        + [(j_min, 2.0 / R_NONRECIP_MIN)] * (n - 1)
     )
     lb = np.array([b[0] for b in bounds], dtype=np.float64)
     ub = np.array([b[1] for b in bounds], dtype=np.float64)
@@ -362,8 +371,14 @@ def optimize_tier_for_n(
             x_curr = np.clip(res.x, lb, ub)
 
         x_cand = project_feasible(n, x_curr, lb, ub)
+        _, _, jr_c, jl_c = unpack_params(n, x_cand)
         s_val, max_im, g0_norm2, avg_gain = evaluate_exact_robust_float64(n, x_cand)
-        if max_im <= -0.1 - 1e-6 and g0_norm2 <= 5.0 - 1e-6 and avg_gain <= 0.25 - 1e-6:
+        if (
+            max_im <= -0.1 - 1e-6
+            and g0_norm2 <= 5.0 - 1e-6
+            and avg_gain <= 0.25 - 1e-6
+            and np.all(jr_c >= R_NONRECIP_MIN * jl_c - 1e-7)
+        ):
             if s_val > best_s:
                 best_s = s_val
                 best_x = x_cand.copy()
@@ -371,8 +386,8 @@ def optimize_tier_for_n(
 
     if best_x is None:
         omega0 = np.zeros(n)
-        gamma0 = np.full(n, 0.30 + j_min)
-        jr0 = np.full(n - 1, j_min)
+        gamma0 = np.full(n, 0.30 + j_min * R_NONRECIP_MIN)
+        jr0 = np.full(n - 1, j_min * R_NONRECIP_MIN)
         jl0 = np.full(n - 1, j_min)
         best_x = project_feasible(n, pack_params(omega0, gamma0, jr0, jl0), lb, ub)
         best_s, max_im, g0_norm2, avg_gain = evaluate_exact_robust_float64(n, best_x)
@@ -394,10 +409,10 @@ def main() -> int:
     out_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "submissions")
     os.makedirs(out_dir, exist_ok=True)
 
-    # Strict progressive ladder across ALL N in {12, 20, 32, 48}:
-    # L1: strong hopping floor j_min=1.70 (deep bulk coupling, gain-assisted)
-    # L2: moderate hopping floor j_min=0.90 (intermediate site-dependent design)
-    # L3: full unconstrained site-dependent multi-start with 4-stage continuation (j_min=0.00)
+    # Strict progressive ladder across ALL N in {12, 20, 32, 48} under J_L >= 0.1, J_R >= 2.0 * J_L:
+    # L1: strong hopping floor j_min=0.85 (J_R >= 1.70, deep bulk coupling, gain-assisted)
+    # L2: moderate hopping floor j_min=0.30 (J_R >= 0.60, intermediate site-dependent design)
+    # L3: full constrained site-dependent multi-start with 4-stage continuation (j_min=0.10, J_R >= 0.20)
     sched_l1 = [(15.0, 200.0, 40), (60.0, 3000.0, 50), (200.0, 25000.0, 50)]
     sched_l2 = [(15.0, 200.0, 40), (60.0, 3000.0, 50), (200.0, 25000.0, 50)]
     sched_l3 = [
@@ -408,9 +423,9 @@ def main() -> int:
     ]
 
     configs = [
-        ("challenger_l1.json", "site_dependent_l1", 1.70, sched_l1, 3, 101),
-        ("challenger_l2.json", "site_dependent_l2", 0.90, sched_l2, 3, 202),
-        ("challenger_l3.json", "site_dependent_l3", 0.00, sched_l3, 7, 303),
+        ("challenger_l1.json", "site_dependent_l1", 0.85, sched_l1, 3, 101),
+        ("challenger_l2.json", "site_dependent_l2", 0.30, sched_l2, 3, 202),
+        ("challenger_l3.json", "site_dependent_l3", 0.10, sched_l3, 7, 303),
     ]
 
     for fname, solver_name, j_min, sched, n_starts, seed in configs:

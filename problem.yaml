@@ -22,11 +22,13 @@ robustness_grid:
   omega_shifts: [-0.05, 0.0, 0.05]
   eps_disorder: [0.0, 0.02, -0.02]
 bounds:
-  J_R: [0.0, 2.0]
-  J_L: [0.0, 2.0]
+  J_R: [0.1, 2.0]
+  J_L: [0.1, 2.0]
   omega: [-5.0, 5.0]
   gamma: [-1.0, 4.0]
 constraints:
+  j_min: 0.1
+  nonreciprocity_ratio_min: 2.0
   avg_gain_max: 0.25
   max_im_eig_max: -0.1
   g0_norm2_max: 5.0
@@ -36,14 +38,18 @@ verification:
   metric: min_N_S_robust
 tiers:
   L0:
-    min_S: 17.5
-    description: Uniform connected Hatano-Nelson baseline
+    min_S: 13.5
+    description: Uniform connected nonreciprocal Hatano-Nelson baseline (J_R >= 2 J_L, J_L >= 0.1)
   L1:
-    min_S: 26.0
-    description: Site-dependent gain-assisted optimization (strong hopping floor)
+    min_S: 29.0
+    description: Site-dependent gain-assisted optimization (strong hopping floor J_L >= 0.85, J_R >= 1.70)
   L2:
-    min_S: 31.0
-    description: Site-dependent optimization (moderate hopping floor)
+    min_S: 31.3
+    description: Site-dependent optimization (moderate hopping floor J_L >= 0.30, J_R >= 0.60)
   L3:
-    min_S: 33.4
-    description: Coupled broadband boundary-dimer optimum beating decoupled single-pole limit (33.333)
+    min_S: 33.2
+    description: Constrained site-dependent nonreciprocal Hatano-Nelson optimum (J_L >= 0.10, J_R >= 2 J_L)
+open_question: >
+  Can a feasible constrained design verified by check.py achieve
+  min_{N in {12,20,32,48}} S_robust(N) > 33.28297, or can an explicit upper bound
+  strictly below 25*sqrt(2) (~35.3553) be proved on the constrained supremum?
