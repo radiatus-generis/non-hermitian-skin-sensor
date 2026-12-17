@@ -1,0 +1,49 @@
+id: non-hermitian-skin-sensor-v2
+title: Non-Hermitian Hatano-Nelson Skin-Effect Sensor (Broadband + Disorder Robust)
+version: 2.0.0
+license: Apache-2.0
+domain: physics-commons
+description: >
+  Design a 1D non-Hermitian Hatano-Nelson chain H0 that maximizes the worst-case
+  boundary-perturbation Green's function sensitivity S_robust across a 3-point
+  frequency band omega in {-0.05, 0.0, +0.05} and 3-point coupling disorder
+  eps in {0.0, +0.02, -0.02} (9 scenarios) under stability, gain-budget, and
+  spectral-norm constraints.
+instances:
+  - 12
+  - 20
+  - 32
+  - 48
+perturbation:
+  type: boundary_coupling
+  V: "|0><N-1| + |N-1><0|"
+  delta: 1.0e-6
+robustness_grid:
+  omega_shifts: [-0.05, 0.0, 0.05]
+  eps_disorder: [0.0, 0.02, -0.02]
+bounds:
+  J_R: [0.0, 2.0]
+  J_L: [0.0, 2.0]
+  omega: [-5.0, 5.0]
+  gamma: [-1.0, 4.0]
+constraints:
+  avg_gain_max: 0.25
+  max_im_eig_max: -0.1
+  g0_norm2_max: 5.0
+  enforced_across_all_scenarios: true
+verification:
+  precision: mpmath_dps_50
+  metric: min_N_S_robust
+tiers:
+  L0:
+    min_S: 17.5
+    description: Uniform connected Hatano-Nelson baseline
+  L1:
+    min_S: 26.0
+    description: Site-dependent gain-assisted optimization (strong hopping floor)
+  L2:
+    min_S: 31.0
+    description: Site-dependent optimization (moderate hopping floor)
+  L3:
+    min_S: 33.4
+    description: Coupled broadband boundary-dimer optimum beating decoupled single-pole limit (33.333)
