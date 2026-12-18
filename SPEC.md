@@ -22,8 +22,8 @@ $$G_0(\omega_{\text{shift}}, \varepsilon) = (-H(\omega_{\text{shift}}, \varepsil
 The objective (to maximize) is the **worst-case** Frobenius-norm boundary sensitivity across all 9 scenarios:
 $$S_{\text{robust}}(N) = \min_{(\omega_{\text{shift}}, \varepsilon)} \frac{\|G(\omega_{\text{shift}}, \varepsilon, \delta) - G_0(\omega_{\text{shift}}, \varepsilon)\|_F}{\delta}.$$
 
-### Why 9-Scenario Robustness Defeats Single-Pole Saturation
-In the single-frequency v1 formulation ($\omega_{\text{shift}} = 0, \varepsilon = 0$), a disconnected chain ($J_R = J_L = 0, \gamma_k = 0.2, \omega_k = 0$) trivially saturates the submultiplicativity upper bound $\|G_0 V G_0\|_F \le \|G_0\|_2^2 \|V\|_F = 25\sqrt{2} \approx 35.3553$. Requiring broadband sensitivity across $\omega_{\text{shift}} \in \{-0.05, 0.0, +0.05\}$ and coupling-disorder robustness across $\varepsilon \in \{0.0, \pm 0.02\}$ penalizes both single-pole resonance roll-off (where $|G_0(\pm 0.05)|$ drops below $5.0$) and fragile fine-tuned exceptional points, preventing trivial saturation of $25\sqrt{2}$.
+### Why 9-Scenario Robustness and End-to-End Transmission Defeat Trivial Saturation
+In the single-frequency v1 formulation ($\omega_{\text{shift}} = 0, \varepsilon = 0$), a disconnected chain ($J_R = J_L = 0, \gamma_k = 0.2, \omega_k = 0$) trivially saturates the first-order norm ceiling $25\sqrt{2}$ (for the exact finite-difference quotient at $\delta = 10^{-6}$, the elementary upper bound from $\|G_0\|_2 \le 5.0$ and $\|V\|_2 = 1$ is $\frac{25\sqrt{2}}{1 - 5\delta}$). Requiring broadband sensitivity across $\omega_{\text{shift}} \in \{-0.05, 0.0, +0.05\}$ and coupling-disorder robustness across $\varepsilon \in \{0.0, \pm 0.02\}$ penalizes both single-pole resonance roll-off and fragile fine-tuned exceptional points. In addition, enforcing an $N$-dependent rightward end-to-end Green's function transmission floor $|G_0[N-1, 0]| \ge T_{\min}(N)$ prevents placing high loss ($\gamma_1 = \gamma_{N-2} = 4.0$) to decouple 4-site end blocks from the bulk chain, ensuring that the signal traverses the bulk and chain length $N$ drives $S_{\text{robust}}(N)$.
 
 ## 3. Parameter Bounds & Constraints
 
@@ -41,17 +41,20 @@ For each $N \in \{12, 20, 32, 48\}$:
   $$\max_j \operatorname{Im}(\lambda_j(H(\omega_{\text{shift}}, \varepsilon))) \le -0.1$$
 - **Resolvent norm cap (all 9 scenarios)**:
   $$\|G_0(\omega_{\text{shift}}, \varepsilon)\|_2 \le 5.0$$
+- **End-to-end rightward transmission floor (all 9 scenarios)**:
+  $$|G_0(\omega_{\text{shift}}, \varepsilon)_{N-1, 0}| \ge T_{\min}(N), \quad T_{\min}(12) = 0.40, \; T_{\min}(20) = 0.15, \; T_{\min}(32) = 0.03, \; T_{\min}(48) = 0.005$$
+  (prevents decoupling boundary sites $\{0, 1\}$ and $\{N-2, N-1\}$ from the bulk chain)
 
 ## 4. Verification & Tier Ladder
 
-`check.py` enforces all bounds and constraints across all 9 scenarios and evaluates $S_{\text{robust}}(N)$ using `mpmath` at `dps = 50` decimal digits of precision.
+`check.py` enforces all bounds and constraints across all 9 scenarios and evaluates $S_{\text{robust}}(N)$ and $|G_0[N-1, 0]|$ using `mpmath` at `dps = 50` decimal digits of precision.
 
 Submissions are scored by $\min_{N \in \{12,20,32,48\}} S_{\text{robust}}(N)$:
-- **L0**: $\min S_{\text{robust}} \ge 13.5$
-- **L1**: $\min S_{\text{robust}} \ge 29.0$
-- **L2**: $\min S_{\text{robust}} \ge 31.3$
-- **L3**: $\min S_{\text{robust}} \ge 33.2$
+- **L0**: $\min S_{\text{robust}} \ge 1.8$
+- **L1**: $\min S_{\text{robust}} \ge 15.0$
+- **L2**: $\min S_{\text{robust}} \ge 16.8$
+- **L3**: $\min S_{\text{robust}} \ge 26.5$
 
 ## 5. Open Question
 
-Can a feasible constrained design verified by `check.py` (satisfying $0.1 \le J_L[k], J_R[k] \le 2.0$, $J_R[k] \ge 2.0 \, J_L[k]$, and all stability, gain-budget, and resolvent-norm constraints across all 9 scenarios) achieve $\min_{N \in \{12,20,32,48\}} S_{\text{robust}}(N) > 33.28297$, or can an explicit upper bound strictly below $25\sqrt{2} \approx 35.3553$ be proved on the constrained supremum?
+Does a `check.py`-feasible design achieve $\min_{N \in \{12,20,32,48\}} S_{\text{robust}}(N) > 26.74111$ (for the exact $\delta = 10^{-6}$ finite-difference quotient evaluated by `check.py`)?

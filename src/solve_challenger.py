@@ -32,6 +32,12 @@ OMEGA_SHIFTS = [-0.05, 0.0, 0.05]
 EPS_DISORDER = [0.0, 0.02, -0.02]
 P_MAT = np.array([[0.0, 1.0], [1.0, 0.0]], dtype=np.complex128)
 R_NONRECIP_MIN = 2.0
+T_MIN_BY_N: Dict[int, float] = {
+    12: 0.40,
+    20: 0.15,
+    32: 0.03,
+    48: 0.005,
+}
 
 
 def unpack_params(n: int, x: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -109,9 +115,11 @@ def objective_and_grad_robust(
     w_norm2: float = 3000.0,
     w_eig: float = 3000.0,
     w_gain: float = 6000.0,
+    w_trans: float = 30000.0,
     margin: float = 2e-5,
 ) -> Tuple[float, np.ndarray]:
     omega, gamma, j_r, j_l = unpack_params(n, x)
+    t_min = T_MIN_BY_N[n]
 
     s_list: List[float] = []
     grad_s_list: List[np.ndarray] = []
@@ -120,6 +128,7 @@ def objective_and_grad_robust(
 
     norm2_limit = 5.0 - margin
     eig_limit = -0.1 - margin
+    trans_limit = t_min + max(margin, 0.005 * t_min)
 
     for w_shift in OMEGA_SHIFTS:
         for eps in EPS_DISORDER:
@@ -127,6 +136,7 @@ def objective_and_grad_robust(
             try:
                 g0 = np.linalg.inv(-h)
                 s_val, grad_s = exact_woodbury_s_and_grad(n, g0, eps)
+                u, svals, vh = np.linalg.svd(g0, full_matrices=False)
             except np.linalg.LinAlgError:
                 return 1e8, np.zeros_like(x)
 
@@ -136,9 +146,17 @@ def objective_and_grad_robust(
             s_list.append(s_val)
             grad_s_list.append(grad_s)
 
+            # End-to-end rightward Green's function transmission floor |G0[N-1, 0]| >= T_MIN(N)
+            val_rl = g0[n - 1, 0]
+            abs_rl = float(abs(val_rl))
+            if abs_rl < trans_limit:
+                diff_t = trans_limit - abs_rl
+                penalty_loss += w_trans * (diff_t ** 2)
+                a_trans = (np.conj(val_rl) / max(abs_rl, 1e-12)) * (g0[:, [0]] @ g0[[n - 1], :])
+                penalty_grad -= 2.0 * w_trans * diff_t * mat_to_grad_scenario(n, a_trans, eps)
+
             # C^1-smooth spectral norm penalty over ALL violating singular values
             # (crucial when left/right boundary modes have degenerate sigma_1 = sigma_2 = 5.0)
-            u, svals, vh = np.linalg.svd(g0, full_matrices=False)
             viol_sv = np.where(svals > norm2_limit)[0]
             for jv in viol_sv:
                 diff = float(svals[jv] - norm2_limit)
@@ -208,11 +226,12 @@ def objective_and_grad_robust(
     return float(loss), grad
 
 
-def evaluate_exact_robust_float64(n: int, x: np.ndarray) -> Tuple[float, float, float, float]:
+def evaluate_exact_robust_float64(n: int, x: np.ndarray) -> Tuple[float, float, float, float, float]:
     omega, gamma, j_r, j_l = unpack_params(n, x)
     avg_gain = float(np.mean(np.maximum(0.0, -gamma)))
     worst_max_im = -float("inf")
     worst_g0_norm2 = 0.0
+    worst_trans_rl = float("inf")
     worst_s = float("inf")
 
     for w_shift in OMEGA_SHIFTS:
@@ -222,33 +241,40 @@ def evaluate_exact_robust_float64(n: int, x: np.ndarray) -> Tuple[float, float, 
             try:
                 g0 = np.linalg.inv(-h)
                 worst_g0_norm2 = max(worst_g0_norm2, float(np.linalg.norm(g0, ord=2)))
+                worst_trans_rl = min(worst_trans_rl, float(abs(g0[n - 1, 0])))
                 l_mat = g0[:, [0, n - 1]]
                 r_mat = g0[[0, n - 1], :]
                 c_mat = np.linalg.inv(P_MAT - DELTA * g0[np.ix_([0, n - 1], [0, n - 1])])
                 s_val = float(np.linalg.norm(l_mat @ c_mat @ r_mat, ord="fro"))
                 worst_s = min(worst_s, s_val)
             except np.linalg.LinAlgError:
-                return 0.0, worst_max_im, float("inf"), avg_gain
+                return 0.0, worst_max_im, float("inf"), avg_gain, 0.0
 
-    return worst_s, worst_max_im, worst_g0_norm2, avg_gain
+    return worst_s, worst_max_im, worst_g0_norm2, avg_gain, worst_trans_rl
 
 
 def project_feasible(n: int, x: np.ndarray, lb: np.ndarray, ub: np.ndarray) -> np.ndarray:
     """Guarantee strict feasibility across all 9 scenarios via nonreciprocity + damping projection."""
+    t_min = T_MIN_BY_N[n]
     x = np.clip(x, lb, ub)
     omega, gamma, j_r, j_l = unpack_params(n, x)
     j_r = np.clip(np.maximum(j_r, R_NONRECIP_MIN * j_l), lb[2 * n : 3 * n - 1], ub[2 * n : 3 * n - 1])
     x = pack_params(omega, gamma, j_r, j_l)
 
-    _, max_im, g0_norm2, avg_gain = evaluate_exact_robust_float64(n, x)
-    if max_im <= -0.1 - 1e-6 and g0_norm2 <= 5.0 - 1e-6 and avg_gain <= 0.25 - 1e-6:
+    _, max_im, g0_norm2, avg_gain, trans_rl = evaluate_exact_robust_float64(n, x)
+    if (
+        max_im <= -0.1 - 1e-6
+        and g0_norm2 <= 5.0 - 1e-6
+        and avg_gain <= 0.25 - 1e-6
+        and trans_rl >= t_min + 1e-6
+    ):
         return x
     lo, hi = 0.0, 2.0
     for _ in range(32):
         mid = 0.5 * (lo + hi)
         x_try = x.copy()
         x_try[n : 2 * n] = np.clip(x[n : 2 * n] + mid, lb[n : 2 * n], ub[n : 2 * n])
-        _, im_try, norm_try, gain_try = evaluate_exact_robust_float64(n, x_try)
+        _, im_try, norm_try, gain_try, trans_try = evaluate_exact_robust_float64(n, x_try)
         if im_try <= -0.1 - 2e-6 and norm_try <= 5.0 - 2e-6 and gain_try <= 0.25 - 2e-6:
             hi = mid
         else:
@@ -264,70 +290,58 @@ def build_initial_starts(
     starts: List[np.ndarray] = []
     jr_floor = R_NONRECIP_MIN * j_min
 
-    # 0: Nonreciprocal Hatano-Nelson skin chain with boundary-tuned loss
+    # 0: High-transmission Hatano-Nelson skin chain (J_R=2.0, J_L=1.0)
     om0 = np.zeros(n)
-    ga0 = np.full(n, 0.5)
-    ga0[0] = 0.20
-    ga0[1] = 0.25
-    ga0[-2] = 0.25
-    ga0[-1] = 0.20
-    jr0 = np.full(n - 1, jr_floor)
-    jl0 = np.full(n - 1, j_min)
+    ga0 = np.full(n, 1.20)
+    ga0[0] = 0.25
+    ga0[-1] = 0.25
+    jr0 = np.full(n - 1, 2.0)
+    jl0 = np.full(n - 1, 1.0)
     starts.append(pack_params(om0, ga0, jr0, jl0))
 
-    # 1: Gain-assisted nonreciprocal skin chain (explicitly allows gamma_k < 0)
+    # 1: Uniform high-transmission feasible anchor
     om1 = np.zeros(n)
-    ga1 = np.full(n, 0.6)
-    ga1[0] = 0.20
-    ga1[1] = -0.10
-    ga1[-2] = -0.10
-    ga1[-1] = 0.20
-    jr1 = np.full(n - 1, min(2.0, max(jr_floor, 0.25)))
-    jl1 = np.full(n - 1, j_min)
+    ga1 = np.full(n, 1.25)
+    jr1 = np.full(n - 1, 2.0)
+    jl1 = np.full(n - 1, 1.0)
     starts.append(pack_params(om1, ga1, jr1, jl1))
 
-    # 2: Anti-symmetric detuned nonreciprocal chain
+    # 2: Graded-loss skin chain with moderate bulk hopping
     om2 = np.zeros(n)
-    om2[:2] = -0.02
-    om2[-2:] = 0.02
-    ga2 = ga0.copy()
-    starts.append(pack_params(om2, ga2, jr0, jl0))
+    ga2 = np.full(n, 1.05)
+    ga2[0] = 0.20
+    ga2[1] = 0.80
+    ga2[-2] = 0.80
+    ga2[-1] = 0.20
+    jl2 = np.full(n - 1, max(j_min, 0.75))
+    jr2 = np.full(n - 1, min(2.0, max(jr_floor, 1.60)))
+    starts.append(pack_params(om2, ga2, jr2, jl2))
 
-    # 3: Asymmetric strong-rightward skin chain
+    # 3: Gain-assisted bulk-transmitting skin chain
     om3 = np.zeros(n)
-    ga3 = np.full(n, 0.55)
-    ga3[0] = 0.19
-    ga3[-1] = 0.19
-    ga3[1] = -0.08
-    ga3[-2] = -0.08
-    jr3 = np.full(n - 1, min(2.0, max(jr_floor, 0.35)))
-    jl3 = np.full(n - 1, j_min)
+    ga3 = np.full(n, 1.15)
+    ga3[0] = 0.20
+    ga3[-1] = 0.20
+    ga3[n // 2] = -0.10
+    jr3 = np.full(n - 1, 2.0)
+    jl3 = np.full(n - 1, max(j_min, 0.90))
     starts.append(pack_params(om3, ga3, jr3, jl3))
 
-    # 4: Graded bulk-to-boundary nonreciprocal chain
+    # 4: Anti-symmetric detuned high-transmission chain
     om4 = np.zeros(n)
-    ga4 = np.full(n, 0.6)
-    ga4[0] = 0.185
-    ga4[1] = 0.24
-    ga4[2] = -0.05
-    ga4[-3] = -0.05
-    ga4[-2] = 0.24
-    ga4[-1] = 0.185
-    jl4 = np.full(n - 1, j_min)
-    jr4 = np.full(n - 1, jr_floor)
-    jr4[0] = min(2.0, max(jr_floor, 0.25))
-    jr4[-1] = min(2.0, max(jr_floor, 0.25))
-    starts.append(pack_params(om4, ga4, jr4, jl4))
+    om4[:2] = -0.02
+    om4[-2:] = 0.02
+    ga4 = ga0.copy()
+    starts.append(pack_params(om4, ga4, jr0, jl0))
 
-    # Additional randomized nonreciprocal starts
-    jl_hi = min(2.0 / R_NONRECIP_MIN, j_min + 0.35)
+    # Additional randomized nonreciprocal starts in the transmitting regime
     while len(starts) < n_starts:
-        om_r = rng.uniform(-0.15, 0.15, size=n)
-        ga_r = rng.uniform(-0.20, 1.0, size=n)
-        ga_r[0] = rng.uniform(-0.10, 0.30)
-        ga_r[-1] = rng.uniform(-0.10, 0.30)
-        jl_r = rng.uniform(j_min, jl_hi, size=n - 1)
-        jr_r = np.clip(jl_r * rng.uniform(R_NONRECIP_MIN, R_NONRECIP_MIN + 1.0, size=n - 1), jr_floor, 2.0)
+        om_r = rng.uniform(-0.10, 0.10, size=n)
+        ga_r = rng.uniform(0.75, 1.45, size=n)
+        ga_r[0] = rng.uniform(0.15, 0.45)
+        ga_r[-1] = rng.uniform(0.15, 0.45)
+        jl_r = rng.uniform(max(j_min, 0.65), 1.0, size=n - 1)
+        jr_r = np.clip(jl_r * rng.uniform(R_NONRECIP_MIN, 2.3, size=n - 1), jr_floor, 2.0)
         starts.append(pack_params(om_r, ga_r, jr_r, jl_r))
 
     return starts[:n_starts]
@@ -339,7 +353,8 @@ def optimize_tier_for_n(
     schedule: List[Tuple[float, float, int]],
     n_starts: int,
     seed: int,
-) -> Dict[str, object]:
+    warm_start: np.ndarray | None = None,
+) -> Tuple[Dict[str, object], np.ndarray]:
     rng = np.random.default_rng(seed + n)
     bounds = (
         [(-5.0, 5.0)] * n
@@ -354,13 +369,35 @@ def optimize_tier_for_n(
     best_x = None
     best_meta = (0.0, 0.0, 0.0)
 
+    t_min = T_MIN_BY_N[n]
+    if warm_start is not None:
+        x_ws = project_feasible(n, np.clip(warm_start, lb, ub), lb, ub)
+        _, _, jr_ws, jl_ws = unpack_params(n, x_ws)
+        s_ws, im_ws, gn_ws, ag_ws, tr_ws = evaluate_exact_robust_float64(n, x_ws)
+        if (
+            im_ws <= -0.1 - 1e-6
+            and gn_ws <= 5.0 - 1e-6
+            and ag_ws <= 0.25 - 1e-6
+            and tr_ws >= t_min + 1e-7
+            and np.all(jr_ws >= R_NONRECIP_MIN * jl_ws - 1e-7)
+        ):
+            best_s = s_ws
+            best_x = x_ws.copy()
+            best_meta = (im_ws, gn_ws, ag_ws)
+
     starts = build_initial_starts(n, j_min, n_starts, rng)
-    for x0 in starts:
+    run_items: List[Tuple[np.ndarray, List[Tuple[float, float, int]]]] = [
+        (x0, schedule) for x0 in starts
+    ]
+    if warm_start is not None:
+        run_items.insert(0, (np.clip(warm_start, lb, ub), schedule))
+        run_items.insert(0, (np.clip(warm_start, lb, ub), schedule[-1:]))
+    for x0, item_sched in run_items:
         x_curr = np.clip(x0, lb, ub)
-        for beta, w_p, iters in schedule:
+        for beta, w_p, iters in item_sched:
             res = minimize(
                 lambda x, b=beta, w=w_p: objective_and_grad_robust(
-                    n, x, beta=b, w_norm2=w, w_eig=w, w_gain=2.0 * w, margin=1e-5
+                    n, x, beta=b, w_norm2=w, w_eig=w, w_gain=2.0 * w, w_trans=20.0 * w, margin=2e-5
                 ),
                 x_curr,
                 method="L-BFGS-B",
@@ -372,11 +409,12 @@ def optimize_tier_for_n(
 
         x_cand = project_feasible(n, x_curr, lb, ub)
         _, _, jr_c, jl_c = unpack_params(n, x_cand)
-        s_val, max_im, g0_norm2, avg_gain = evaluate_exact_robust_float64(n, x_cand)
+        s_val, max_im, g0_norm2, avg_gain, trans_rl = evaluate_exact_robust_float64(n, x_cand)
         if (
             max_im <= -0.1 - 1e-6
             and g0_norm2 <= 5.0 - 1e-6
             and avg_gain <= 0.25 - 1e-6
+            and trans_rl >= t_min + 1e-7
             and np.all(jr_c >= R_NONRECIP_MIN * jl_c - 1e-7)
         ):
             if s_val > best_s:
@@ -386,23 +424,26 @@ def optimize_tier_for_n(
 
     if best_x is None:
         omega0 = np.zeros(n)
-        gamma0 = np.full(n, 0.30 + j_min * R_NONRECIP_MIN)
-        jr0 = np.full(n - 1, j_min * R_NONRECIP_MIN)
-        jl0 = np.full(n - 1, j_min)
+        gamma0 = np.full(n, 1.25)
+        jr0 = np.full(n - 1, 2.0)
+        jl0 = np.full(n - 1, 1.0)
         best_x = project_feasible(n, pack_params(omega0, gamma0, jr0, jl0), lb, ub)
-        best_s, max_im, g0_norm2, avg_gain = evaluate_exact_robust_float64(n, best_x)
+        best_s, max_im, g0_norm2, avg_gain, _ = evaluate_exact_robust_float64(n, best_x)
         best_meta = (max_im, g0_norm2, avg_gain)
 
     omega, gamma, j_r, j_l = unpack_params(n, best_x)
-    return {
-        "N": n,
-        "omega": [float(v) for v in omega],
-        "gamma": [float(v) for v in gamma],
-        "J_R": [float(v) for v in j_r],
-        "J_L": [float(v) for v in j_l],
-        "_approx_S": best_s,
-        "_meta": best_meta,
-    }
+    return (
+        {
+            "N": n,
+            "omega": [float(v) for v in omega],
+            "gamma": [float(v) for v in gamma],
+            "J_R": [float(v) for v in j_r],
+            "J_L": [float(v) for v in j_l],
+            "_approx_S": best_s,
+            "_meta": best_meta,
+        },
+        best_x.copy(),
+    )
 
 
 def main() -> int:
@@ -414,7 +455,7 @@ def main() -> int:
     # L2: moderate hopping floor j_min=0.30 (J_R >= 0.60, intermediate site-dependent design)
     # L3: full constrained site-dependent multi-start with 4-stage continuation (j_min=0.10, J_R >= 0.20)
     sched_l1 = [(15.0, 200.0, 40), (60.0, 3000.0, 50), (200.0, 25000.0, 50)]
-    sched_l2 = [(15.0, 200.0, 40), (60.0, 3000.0, 50), (200.0, 25000.0, 50)]
+    sched_l2 = [(15.0, 200.0, 60), (60.0, 2000.0, 70), (200.0, 20000.0, 80)]
     sched_l3 = [
         (15.0, 200.0, 70),
         (60.0, 2500.0, 90),
@@ -423,15 +464,25 @@ def main() -> int:
     ]
 
     configs = [
-        ("challenger_l1.json", "site_dependent_l1", 0.85, sched_l1, 3, 101),
-        ("challenger_l2.json", "site_dependent_l2", 0.30, sched_l2, 3, 202),
-        ("challenger_l3.json", "site_dependent_l3", 0.10, sched_l3, 7, 303),
+        ("challenger_l1.json", "site_dependent_l1", 0.85, sched_l1, 2, 101),
+        ("challenger_l2.json", "site_dependent_l2", 0.30, sched_l2, 4, 202),
+        ("challenger_l3.json", "site_dependent_l3", 0.10, sched_l3, 5, 303),
     ]
 
+    prev_best_x: Dict[int, np.ndarray] = {}
+    l1_best_x: Dict[int, np.ndarray] = {}
     for fname, solver_name, j_min, sched, n_starts, seed in configs:
         cases = {}
+        curr_best_x: Dict[int, np.ndarray] = {}
         for n in REQUIRED_NS:
-            res = optimize_tier_for_n(n, j_min=j_min, schedule=sched, n_starts=n_starts, seed=seed)
+            ws = l1_best_x.get(n) if (fname == "challenger_l3.json" and n == 48) else prev_best_x.get(n)
+            res, best_x = optimize_tier_for_n(
+                n, j_min=j_min, schedule=sched, n_starts=n_starts, seed=seed,
+                warm_start=ws,
+            )
+            curr_best_x[n] = best_x
+            if fname == "challenger_l1.json":
+                l1_best_x[n] = best_x
             approx_s = res.pop("_approx_S")
             max_im, g0_norm2, avg_gain = res.pop("_meta")
             cases[str(n)] = res
@@ -439,6 +490,7 @@ def main() -> int:
                 f"[{fname}] N={n:2d}: S_robust={approx_s:.6f}, max_Im={max_im:.5f}, "
                 f"||G0||_2={g0_norm2:.5f}, avg_gain={avg_gain:.5f}"
             )
+        prev_best_x = curr_best_x
 
         payload = {
             "benchmark": "non-hermitian-skin-sensor-v2",

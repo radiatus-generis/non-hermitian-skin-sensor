@@ -32,24 +32,27 @@ constraints:
   avg_gain_max: 0.25
   max_im_eig_max: -0.1
   g0_norm2_max: 5.0
+  transmission_rl_min_by_n:
+    12: 0.40
+    20: 0.15
+    32: 0.03
+    48: 0.005
   enforced_across_all_scenarios: true
 verification:
   precision: mpmath_dps_50
   metric: min_N_S_robust
 tiers:
   L0:
-    min_S: 13.5
-    description: Uniform connected nonreciprocal Hatano-Nelson baseline (J_R >= 2 J_L, J_L >= 0.1)
+    min_S: 1.8
+    description: Uniform connected nonreciprocal Hatano-Nelson baseline (J_R >= 2 J_L, J_L >= 0.1, |G0[N-1,0]| >= T_min(N))
   L1:
-    min_S: 29.0
-    description: Site-dependent gain-assisted optimization (strong hopping floor J_L >= 0.85, J_R >= 1.70)
+    min_S: 15.0
+    description: Site-dependent gain-assisted optimization (strong hopping floor J_L >= 0.85, J_R >= 1.70, |G0[N-1,0]| >= T_min(N))
   L2:
-    min_S: 31.3
-    description: Site-dependent optimization (moderate hopping floor J_L >= 0.30, J_R >= 0.60)
+    min_S: 16.8
+    description: Site-dependent optimization (moderate hopping floor J_L >= 0.30, J_R >= 0.60, |G0[N-1,0]| >= T_min(N))
   L3:
-    min_S: 33.2
-    description: Constrained site-dependent nonreciprocal Hatano-Nelson optimum (J_L >= 0.10, J_R >= 2 J_L)
+    min_S: 26.5
+    description: Constrained site-dependent nonreciprocal Hatano-Nelson optimum (J_L >= 0.10, J_R >= 2 J_L, |G0[N-1,0]| >= T_min(N))
 open_question: >
-  Can a feasible constrained design verified by check.py achieve
-  min_{N in {12,20,32,48}} S_robust(N) > 33.28297, or can an explicit upper bound
-  strictly below 25*sqrt(2) (~35.3553) be proved on the constrained supremum?
+  Does a check.py-feasible design achieve min_{N in {12,20,32,48}} S_robust(N) > 26.74111?

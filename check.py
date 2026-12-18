@@ -35,15 +35,21 @@ GAMMA_MIN, GAMMA_MAX = -1.0, 4.0
 AVG_GAIN_MAX = 0.25
 MAX_IM_EIG_MAX = -0.1
 G0_NORM2_MAX = 5.0
+T_MIN_BY_N: Dict[int, float] = {
+    12: 0.40,
+    20: 0.15,
+    32: 0.03,
+    48: 0.005,
+}
 TOL = 1e-9
 
 # Tier thresholds on min_S = min_{N in REQUIRED_NS} S_robust(N)
 # Calibrated between uniform baseline (L0) and site-dependent challenger (L1..L3).
 TIER_THRESHOLDS: List[Tuple[str, float]] = [
-    ("L3", 33.2),
-    ("L2", 31.3),
-    ("L1", 29.0),
-    ("L0", 13.5),
+    ("L3", 26.5),
+    ("L2", 16.8),
+    ("L1", 15.0),
+    ("L0", 1.8),
 ]
 
 
@@ -62,7 +68,7 @@ def build_h_scenario_numpy(case: Dict[str, Any], omega_shift: float, eps: float)
     return h
 
 
-def compute_exact_s_mpmath(case: Dict[str, Any], omega_shift: float, eps: float) -> float:
+def compute_exact_s_mpmath(case: Dict[str, Any], omega_shift: float, eps: float) -> Tuple[float, float]:
     mp.mp.dps = MP_DPS
     n = int(case["N"])
     omega = case["omega"]
@@ -96,7 +102,8 @@ def compute_exact_s_mpmath(case: Dict[str, Any], omega_shift: float, eps: float)
             val = diff[i, j]
             frob_sq += val.real ** 2 + val.imag ** 2
     s_val = mp.sqrt(frob_sq) / delta
-    return float(s_val)
+    trans_rl = float(abs(g0[n - 1, 0]))
+    return float(s_val), trans_rl
 
 
 def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
@@ -144,9 +151,11 @@ def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
     if avg_gain > AVG_GAIN_MAX + TOL:
         errors.append(f"N={n}: avg_gain={avg_gain:.6f} > {AVG_GAIN_MAX}")
 
-    # Check stability and ||G0||_2 across all 9 scenarios
+    # Check stability, ||G0||_2, and end-to-end transmission across all 9 scenarios
+    t_min = T_MIN_BY_N[n]
     worst_max_im = -float("inf")
     worst_g0_norm2 = 0.0
+    worst_trans_rl = float("inf")
     for w_shift in OMEGA_SHIFTS:
         for eps in EPS_DISORDER:
             h = build_h_scenario_numpy(case, w_shift, eps)
@@ -159,12 +168,19 @@ def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
             try:
                 g0_np = np.linalg.inv(-h)
                 g0_norm2 = float(np.linalg.norm(g0_np, ord=2))
+                trans_rl = float(abs(g0_np[n - 1, 0]))
             except np.linalg.LinAlgError:
                 g0_norm2 = float("inf")
+                trans_rl = 0.0
                 errors.append(f"N={n} (w={w_shift}, eps={eps}): H is singular")
             worst_g0_norm2 = max(worst_g0_norm2, g0_norm2)
+            worst_trans_rl = min(worst_trans_rl, trans_rl)
             if g0_norm2 > G0_NORM2_MAX + TOL:
                 errors.append(f"N={n} (w={w_shift}, eps={eps}): ||G0||_2={g0_norm2:.6f} > {G0_NORM2_MAX}")
+            if trans_rl < t_min - TOL:
+                errors.append(
+                    f"N={n} (w={w_shift}, eps={eps}): |G0[N-1,0]|={trans_rl:.6e} < {t_min}"
+                )
 
     if errors:
         return {
@@ -172,6 +188,7 @@ def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
             "N": n,
             "max_Im": worst_max_im,
             "g0_norm2": worst_g0_norm2,
+            "min_trans_rl": worst_trans_rl,
             "avg_gain": avg_gain,
             "S": 0.0,
             "errors": errors,
@@ -179,9 +196,27 @@ def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
 
     # Exact mpmath (dps=50) evaluation across all 9 scenarios
     s_values = []
+    mp_trans_vals = []
     for w_shift in OMEGA_SHIFTS:
         for eps in EPS_DISORDER:
-            s_values.append(compute_exact_s_mpmath(case, w_shift, eps))
+            s_mp, t_mp = compute_exact_s_mpmath(case, w_shift, eps)
+            s_values.append(s_mp)
+            mp_trans_vals.append(t_mp)
+            if t_mp < t_min - TOL:
+                errors.append(
+                    f"N={n} (w={w_shift}, eps={eps}): mpmath |G0[N-1,0]|={t_mp:.6e} < {t_min}"
+                )
+    if errors:
+        return {
+            "ok": False,
+            "N": n,
+            "max_Im": worst_max_im,
+            "g0_norm2": worst_g0_norm2,
+            "min_trans_rl": min(mp_trans_vals),
+            "avg_gain": avg_gain,
+            "S": 0.0,
+            "errors": errors,
+        }
     s_robust = min(s_values)
 
     return {
@@ -189,6 +224,7 @@ def verify_case(n_expected: int, case: Dict[str, Any]) -> Dict[str, Any]:
         "N": n,
         "max_Im": worst_max_im,
         "g0_norm2": worst_g0_norm2,
+        "min_trans_rl": min(mp_trans_vals),
         "avg_gain": avg_gain,
         "S": s_robust,
         "errors": [],
@@ -266,7 +302,7 @@ def main() -> int:
         print(json.dumps(all_summaries, indent=2))
         return 1 if any_failed else 0
 
-    header = f"{'Submission':<32} {'N':>3} {'max_Im':>10} {'||G0||_2':>10} {'avg_gain':>10} {'S_robust':>12} {'TIER':>6}"
+    header = f"{'Submission':<32} {'N':>3} {'max_Im':>10} {'||G0||_2':>10} {'|G_RL|_min':>11} {'avg_gain':>10} {'S_robust':>12} {'TIER':>6}"
     print(header)
     print("-" * len(header))
     for summary in all_summaries:
@@ -274,12 +310,13 @@ def main() -> int:
         tier = summary["tier"]
         for r in summary["results"]:
             if "S" in r:
+                t_rl = r.get("min_trans_rl", 0.0)
                 print(
                     f"{name:<32} {r['N']:>3} {r['max_Im']:>10.5f} {r['g0_norm2']:>10.5f} "
-                    f"{r['avg_gain']:>10.5f} {r['S']:>12.5f} {tier:>6}"
+                    f"{t_rl:>11.5f} {r['avg_gain']:>10.5f} {r['S']:>12.5f} {tier:>6}"
                 )
             else:
-                print(f"{name:<32} {r['N']:>3} {'ERROR':>10} {'-':>10} {'-':>10} {'-':>12} {'FAIL':>6}")
+                print(f"{name:<32} {r['N']:>3} {'ERROR':>10} {'-':>10} {'-':>11} {'-':>10} {'-':>12} {'FAIL':>6}")
         if summary["errors"]:
             for err in summary["errors"]:
                 print(f"  [ERROR] {err}", file=sys.stderr)
